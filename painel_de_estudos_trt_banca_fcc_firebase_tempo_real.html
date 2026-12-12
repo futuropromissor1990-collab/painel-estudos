@@ -1,0 +1,1500 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Painel de Estudos TRT (Banca FCC) — Tempo Real</title>
+
+  <!-- Fontes Inter e JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            navy: {
+              850: '#101829',
+              900: '#0b1120',
+              950: '#070b14',
+            },
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- SheetJS (xlsx) para importar e exportar planilhas Excel -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <style>
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.55); }
+
+    @keyframes pulseDot {
+      0% { transform: scale(0.9); opacity: 0.9; }
+      70% { transform: scale(1.85); opacity: 0; }
+      100% { transform: scale(1.85); opacity: 0; }
+    }
+    .pulse-dot::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+      background-color: #10b981;
+      animation: pulseDot 2s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+    }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-navy-950 dark:text-slate-100 min-h-screen flex flex-col antialiased selection:bg-teal-500 selection:text-white transition-colors duration-200">
+
+  <!-- Container de Notificações (Toast) -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Cabeçalho Fixo -->
+  <header class="sticky top-0 z-30 bg-white/95 dark:bg-navy-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="flex flex-wrap items-center justify-between gap-3 py-3">
+        <!-- Título e Status de Sincronização em Tempo Real -->
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-teal-500 to-emerald-600 flex items-center justify-center text-white shadow-md shadow-teal-500/20 shrink-0">
+            <i data-lucide="scale" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
+                Painel de Estudos TRT <span class="text-teal-600 dark:text-teal-400">(Banca FCC)</span>
+              </h1>
+              <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
+                110 Aulas • 39 Revisões
+              </span>
+            </div>
+            <div class="flex items-center gap-2 mt-0.5 text-xs">
+              <span class="relative inline-flex w-2.5 h-2.5">
+                <span id="sync-dot" class="pulse-dot relative inline-flex rounded-full w-2.5 h-2.5 bg-emerald-500"></span>
+              </span>
+              <span id="sync-status-text" class="font-semibold text-emerald-600 dark:text-emerald-400">Conectado em tempo real</span>
+              <span class="text-slate-300 dark:text-slate-700">•</span>
+              <span id="last-sync-clock" class="font-mono text-[11px] text-slate-500 dark:text-slate-400">--:--:--</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Controles de Sala, Sincronização, Importar/Exportar e Reset -->
+        <div class="flex items-center gap-2 flex-wrap">
+          <!-- Seletor de Código de Sala -->
+          <div class="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-1">
+            <i data-lucide="radio" class="w-3.5 h-3.5 text-teal-500 shrink-0"></i>
+            <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 hidden md:inline">Sala:</span>
+            <input
+              id="room-code-input"
+              type="text"
+              value="TRT-FCC-01"
+              onchange="changeRoomCode(this.value)"
+              onkeydown="if(event.key==='Enter'){changeRoomCode(this.value);this.blur();}"
+              class="w-24 sm:w-28 bg-transparent font-mono text-xs font-bold text-teal-700 dark:text-teal-300 uppercase focus:outline-none"
+              title="Código da sala no Firebase (use o mesmo no PC e no iPad)"
+            />
+            <button onclick="copyRoomCode()" class="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition" title="Copiar código da sala">
+              <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+
+          <!-- Forçar Sincronização Manual -->
+          <button onclick="forceSyncNow()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition" title="Forçar sincronização agora">
+            <i id="sync-spin-icon" data-lucide="refresh-cw" class="w-3.5 h-3.5 text-teal-500"></i>
+            <span class="hidden sm:inline">Sincronizar</span>
+          </button>
+
+          <!-- Importar .xlsx ou .json -->
+          <label class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition" title="Importar planilha .xlsx ou arquivo .json">
+            <i data-lucide="upload" class="w-3.5 h-3.5 text-sky-500"></i>
+            <span class="hidden md:inline">Importar</span>
+            <input type="file" id="file-import-input" accept=".xlsx,.xls,.json" class="hidden" onchange="handleFileImport(event)" />
+          </label>
+
+          <!-- Exportar .xlsx -->
+          <button onclick="exportToExcel()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-teal-600 hover:bg-teal-500 text-white shadow-sm shadow-teal-600/20 transition" title="Exportar planilha atualizada (.xlsx)">
+            <i data-lucide="download" class="w-3.5 h-3.5"></i>
+            <span class="hidden sm:inline">Exportar .xlsx</span>
+          </button>
+
+          <!-- Resetar Base Inicial -->
+          <button onclick="openResetModal()" class="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-semibold bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60 transition" title="Resetar para a base inicial">
+            <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+            <span class="hidden xl:inline">Resetar</span>
+          </button>
+
+          <!-- Alternar Tema -->
+          <button onclick="toggleTheme()" class="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition" title="Alternar tema claro/escuro">
+            <i id="theme-icon" data-lucide="sun" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Navegação entre as 3 Abas Principais -->
+      <nav class="flex items-center gap-1 overflow-x-auto no-scrollbar -mb-px">
+        <button onclick="switchTab('dashboard')" id="tab-dashboard" class="flex items-center gap-2 px-4 py-3 text-sm font-semibold border-b-2 border-teal-500 text-teal-600 dark:text-teal-400 whitespace-nowrap transition">
+          <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
+          Dashboard &amp; Visão Geral
+        </button>
+        <button onclick="switchTab('cronograma')" id="tab-cronograma" class="flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 whitespace-nowrap transition">
+          <i data-lucide="book-open-check" class="w-4 h-4"></i>
+          Cronograma de Estudos
+          <span id="badge-aulas-total" class="px-2 py-0.5 text-[11px] rounded-full bg-slate-200/80 dark:bg-slate-800 font-mono">110</span>
+        </button>
+        <button onclick="switchTab('revisoes')" id="tab-revisoes" class="flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 whitespace-nowrap transition">
+          <i data-lucide="repeat" class="w-4 h-4"></i>
+          Gestão de Revisões
+          <span id="badge-revisoes-prontas" class="px-2 py-0.5 text-[11px] rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400 font-mono font-bold">0</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Conteúdo Principal -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+
+    <!-- =====================================================================
+         ABA 1: DASHBOARD & VISÃO GERAL
+    ====================================================================== -->
+    <section id="view-dashboard" class="space-y-6">
+
+      <!-- Alerta Inteligente da Regra dos 3 Tópicos -->
+      <div id="revision-alert-banner" class="hidden rounded-2xl bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-teal-500/10 border border-amber-500/35 p-4 sm:p-5">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div class="flex items-start gap-3.5">
+            <div class="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-500 flex items-center justify-center shrink-0 mt-0.5">
+              <i data-lucide="bell-ring" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <h2 class="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                  Alerta Regra dos 3 Tópicos (Banca FCC)
+                </h2>
+                <span id="alert-ready-count" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500 text-slate-950">
+                  0 prontas
+                </span>
+              </div>
+              <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1">
+                Trios de aulas concluídas cuja revisão ainda está pendente:
+              </p>
+              <div id="alert-ready-chips" class="flex flex-wrap gap-2 mt-2.5"></div>
+            </div>
+          </div>
+          <button onclick="switchTab('revisoes')" class="self-start md:self-center shrink-0 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-sm transition">
+            Abrir Revisões
+            <i data-lucide="arrow-right" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Grade de 6 KPIs Principais -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+        <div class="rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Total de Aulas</span>
+          <div class="mt-2 flex items-baseline gap-1.5">
+            <span id="kpi-total-aulas" class="text-2xl sm:text-3xl font-extrabold font-mono text-slate-900 dark:text-white">110</span>
+            <span class="text-xs text-slate-500">tópicos</span>
+          </div>
+          <p class="mt-1 text-[11px] text-slate-500 dark:text-slate-400">6 disciplinas FCC</p>
+        </div>
+
+        <div class="rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Concluídas</span>
+          <div class="mt-2 flex items-baseline gap-1.5">
+            <span id="kpi-concluidas" class="text-2xl sm:text-3xl font-extrabold font-mono text-teal-600 dark:text-teal-400">0</span>
+            <span class="text-xs text-slate-500">aulas</span>
+          </div>
+          <p id="kpi-andamento-sub" class="mt-1 text-[11px] text-amber-600 dark:text-amber-400 font-medium">0 em andamento</p>
+        </div>
+
+        <div class="rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">% Progresso Geral</span>
+          <div class="mt-2 flex items-baseline gap-1.5">
+            <span id="kpi-progresso-geral" class="text-2xl sm:text-3xl font-extrabold font-mono text-teal-600 dark:text-teal-400">0,0%</span>
+          </div>
+          <div class="mt-2 w-full bg-slate-100 dark:bg-slate-800 rounded-full h-1.5 overflow-hidden">
+            <div id="kpi-progresso-bar" class="bg-teal-500 h-1.5 rounded-full transition-all duration-300" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div class="rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Questões Resolvidas</span>
+          <div class="mt-2 flex items-baseline gap-1.5">
+            <span id="kpi-questoes-total" class="text-2xl sm:text-3xl font-extrabold font-mono text-slate-900 dark:text-white">0</span>
+          </div>
+          <p id="kpi-acertos-raw" class="mt-1 text-[11px] text-slate-500 dark:text-slate-400">0 acertos totais</p>
+        </div>
+
+        <div class="rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">% Acertos Geral</span>
+          <div class="mt-2 flex items-baseline gap-1.5">
+            <span id="kpi-acertos-geral" class="text-2xl sm:text-3xl font-extrabold font-mono text-sky-600 dark:text-sky-400">0,0%</span>
+          </div>
+          <p class="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Aulas + Revisões</p>
+        </div>
+
+        <div class="rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-slate-800 p-4 shadow-sm">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Revisões Concluídas</span>
+          <div class="mt-2 flex items-baseline gap-1.5">
+            <span id="kpi-revisoes-concluidas" class="text-2xl sm:text-3xl font-extrabold font-mono text-indigo-600 dark:text-indigo-400">0/39</span>
+          </div>
+          <p id="kpi-revisoes-prontas-sub" class="mt-1 text-[11px] text-amber-600 dark:text-amber-400 font-medium">0 prontas agora</p>
+        </div>
+      </div>
+
+      <!-- Tabela por Disciplina (6 Disciplinas = 110 Aulas) -->
+      <div class="rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold text-slate-900 dark:text-white">Desempenho por Disciplina</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Clique em qualquer disciplina para filtrar no Cronograma de Estudos</p>
+          </div>
+          <span class="text-xs font-mono text-teal-600 dark:text-teal-400 font-semibold">Firebase Realtime Sync</span>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 dark:bg-navy-850 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                <th class="py-3.5 px-4">Disciplina</th>
+                <th class="py-3.5 px-3 text-center">Total</th>
+                <th class="py-3.5 px-3 text-center">Concluídas</th>
+                <th class="py-3.5 px-3 text-center">Andamento</th>
+                <th class="py-3.5 px-3 text-center">Pendentes</th>
+                <th class="py-3.5 px-4 min-w-[160px]">Progresso</th>
+                <th class="py-3.5 px-3 text-right">Questões</th>
+                <th class="py-3.5 px-3 text-right">Acertos</th>
+                <th class="py-3.5 px-4 text-right">% Acertos</th>
+              </tr>
+            </thead>
+            <tbody id="dashboard-disciplinas-tbody" class="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm"></tbody>
+            <tfoot id="dashboard-disciplinas-tfoot" class="bg-slate-50/90 dark:bg-navy-850/90 font-bold text-sm border-t-2 border-slate-200 dark:border-slate-700"></tfoot>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         ABA 2: CRONOGRAMA DE ESTUDOS (110 AULAS)
+    ====================================================================== -->
+    <section id="view-cronograma" class="hidden space-y-5">
+      <!-- Barra de Filtros -->
+      <div class="rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-slate-800 p-4 shadow-sm space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
+          <div class="lg:col-span-4 relative">
+            <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+            <input
+              id="cron-search"
+              type="text"
+              oninput="renderCronograma()"
+              placeholder="Buscar aula ou conteúdo programático..."
+              class="w-full pl-10 pr-4 py-2.5 rounded-xl text-sm bg-slate-50 dark:bg-navy-850 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500 text-slate-900 dark:text-white"
+            />
+          </div>
+
+          <div class="lg:col-span-3">
+            <select id="cron-disciplina" onchange="renderCronograma()" class="w-full px-3.5 py-2.5 rounded-xl text-sm bg-slate-50 dark:bg-navy-850 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500 text-slate-900 dark:text-white">
+              <option value="TODAS">Todas as Disciplinas (110)</option>
+              <option value="Direito Constitucional">Direito Constitucional (16)</option>
+              <option value="Língua Portuguesa">Língua Portuguesa (16)</option>
+              <option value="Direito Administrativo">Direito Administrativo (20)</option>
+              <option value="Direito do Trabalho">Direito do Trabalho (15)</option>
+              <option value="Direito Processual do Trabalho">Direito Processual do Trabalho (12)</option>
+              <option value="Administração Pública e Gestão">Administração Pública e Gestão (31)</option>
+            </select>
+          </div>
+
+          <div class="lg:col-span-2">
+            <select id="cron-status" onchange="renderCronograma()" class="w-full px-3.5 py-2.5 rounded-xl text-sm bg-slate-50 dark:bg-navy-850 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500 text-slate-900 dark:text-white">
+              <option value="TODOS">Status: Todos</option>
+              <option value="Pendente">Pendente</option>
+              <option value="Em Andamento">Em Andamento</option>
+              <option value="Concluído">Concluído</option>
+            </select>
+          </div>
+
+          <div class="lg:col-span-3">
+            <select id="cron-relevancia" onchange="renderCronograma()" class="w-full px-3.5 py-2.5 rounded-xl text-sm bg-slate-50 dark:bg-navy-850 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500 text-slate-900 dark:text-white">
+              <option value="TODAS">Relevância FCC: Todas</option>
+              <option value="Alto">Alto</option>
+              <option value="Médio">Médio</option>
+              <option value="Baixo">Baixo</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 pt-1 flex-wrap">
+          <button onclick="clearCronogramaFilters()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition">
+            <i data-lucide="x-circle" class="w-3.5 h-3.5"></i>
+            Limpar filtros
+          </button>
+          <span class="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Mostrando <strong id="cron-filtered-count" class="font-mono text-slate-900 dark:text-white">110</strong> aulas
+          </span>
+        </div>
+      </div>
+
+      <!-- Tabela do Cronograma com Edição Inline -->
+      <div class="rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 dark:bg-navy-850 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                <th class="py-3.5 px-3 w-44">Disciplina</th>
+                <th class="py-3.5 px-2 w-24">Aula</th>
+                <th class="py-3.5 px-3 min-w-[240px]">Conteúdo Programático</th>
+                <th class="py-3.5 px-2 w-28">Relevância</th>
+                <th class="py-3.5 px-2 w-36">Status Estudo</th>
+                <th class="py-3.5 px-2 w-36">Data Estudo</th>
+                <th class="py-3.5 px-2 w-24 text-center">Qtd Questões</th>
+                <th class="py-3.5 px-2 w-24 text-center">Acertos</th>
+                <th class="py-3.5 px-3 w-24 text-center">% Acertos</th>
+                <th class="py-3.5 px-3 w-28 text-center">Anotou Erros?</th>
+              </tr>
+            </thead>
+            <tbody id="cronograma-tbody" class="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs sm:text-sm"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         ABA 3: GESTÃO DE REVISÕES (39 REVISÕES DOS 3 TÓPICOS)
+    ====================================================================== -->
+    <section id="view-revisoes" class="hidden space-y-5">
+      <div class="rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-slate-800 p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-bold text-slate-900 dark:text-white">Gestão de Revisões — Regra dos 3 Tópicos (39 Revisões)</h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Edite data, questões, acertos, caderno de erros e status diretamente na tabela</p>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <select id="rev-disciplina" onchange="renderRevisoes()" class="px-3.5 py-2.5 rounded-xl text-sm bg-slate-50 dark:bg-navy-850 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500 text-slate-900 dark:text-white">
+            <option value="TODAS">Todas as Disciplinas (39)</option>
+            <option value="Direito Constitucional">Direito Constitucional (6)</option>
+            <option value="Língua Portuguesa">Língua Portuguesa (6)</option>
+            <option value="Direito Administrativo">Direito Administrativo (7)</option>
+            <option value="Direito do Trabalho">Direito do Trabalho (5)</option>
+            <option value="Direito Processual do Trabalho">Direito Processual do Trabalho (4)</option>
+            <option value="Administração Pública e Gestão">Administração Pública e Gestão (11)</option>
+          </select>
+
+          <select id="rev-status" onchange="renderRevisoes()" class="px-3.5 py-2.5 rounded-xl text-sm bg-slate-50 dark:bg-navy-850 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500 text-slate-900 dark:text-white">
+            <option value="TODOS">Status: Todos</option>
+            <option value="PRONTA">Prontas (Trio Concluído)</option>
+            <option value="Pendente">Pendente</option>
+            <option value="Concluída">Concluída</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="rounded-2xl bg-white dark:bg-navy-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 dark:bg-navy-850 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                <th class="py-3.5 px-3 w-44">Disciplina</th>
+                <th class="py-3.5 px-3 w-36">Identificador</th>
+                <th class="py-3.5 px-3 min-w-[180px]">Aulas do Trio</th>
+                <th class="py-3.5 px-2 w-36">Data Revisão</th>
+                <th class="py-3.5 px-2 w-24 text-center">Qtd Questões</th>
+                <th class="py-3.5 px-2 w-24 text-center">Qtd Acertos</th>
+                <th class="py-3.5 px-3 w-28 text-center">% Aproveitamento</th>
+                <th class="py-3.5 px-3 w-28 text-center">Caderno de Erros Ok?</th>
+                <th class="py-3.5 px-3 w-36">Status da Revisão</th>
+              </tr>
+            </thead>
+            <tbody id="revisoes-tbody" class="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs sm:text-sm"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal de Confirmação de Reset (sem usar confirm()) -->
+  <div id="reset-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
+    <div class="bg-white dark:bg-navy-900 w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div class="flex items-center gap-2 text-rose-600 dark:text-rose-400">
+          <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+          <h3 class="text-base font-bold">Resetar para Base Inicial</h3>
+        </div>
+        <button onclick="closeResetModal()" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="p-5 text-xs sm:text-sm text-slate-600 dark:text-slate-300 space-y-2">
+        <p>Isso restaurará as <strong>110 aulas</strong> e <strong>39 revisões</strong> para os dados iniciais da base na sala <strong id="reset-room-label" class="font-mono text-teal-600 dark:text-teal-400">TRT-FCC-01</strong>.</p>
+        <p class="text-xs text-slate-500">A alteração será salva no localStorage e enviada ao Firebase em tempo real.</p>
+      </div>
+      <div class="px-5 py-3.5 bg-slate-50 dark:bg-navy-850 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">
+        <button onclick="closeResetModal()" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition">Cancelar</button>
+        <button onclick="confirmResetBase()" class="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white transition">Confirmar Reset</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. CONFIGURAÇÃO DO FIREBASE REALTIME DATABASE E DADOS INICIAIS
+    // =========================================================================
+    const FIREBASE_DB_URL = "https://painel-trt-default-rtdb.firebaseio.com";
+    const DEFAULT_ROOM_CODE = "TRT-FCC-01";
+
+    const DISCIPLINAS_ORDEM = [
+      "Direito Constitucional",
+      "Língua Portuguesa",
+      "Direito Administrativo",
+      "Direito do Trabalho",
+      "Direito Processual do Trabalho",
+      "Administração Pública e Gestão"
+    ];
+
+    // Normaliza disciplina composta do JSON original para "Administração Pública e Gestão"
+    function normalizeDisciplina(disc) {
+      const clean = String(disc || "").trim();
+      if (clean.includes("Administração Pública e Gestão")) {
+        return "Administração Pública e Gestão";
+      }
+      return clean;
+    }
+
+    // Dados iniciais exatos do arquivo dados_iniciais.json (110 aulas e 39 revisões)
+    const RAW_INITIAL_JSON = {
+      "cronograma": [
+        ["Direito Constitucional", "Aula 00", "Conceitos introdutórios. Princípios Fundamentais.", "Baixo", null, "Concluído", 30.0, 25.0, 0.8333333333, "Sim"],
+        ["Direito Constitucional", "Aula 01", "Teoria Geral dos Direitos Fundamentais.", "Médio", null, "Concluído", 25.0, 18.0, 0.72, "Sim"],
+        ["Direito Constitucional", "Aula 02", "Direitos e deveres individuais e coletivos - Parte I.", "Alto", null, "Concluído", 15.0, 12.0, 0.8, "Sim"],
+        ["Direito Constitucional", "Aula 03", "Direitos e deveres individuais e coletivos - Parte II.", "Alto", null, "Concluído", 15.0, 13.0, 0.8666666667, "Sim"],
+        ["Direito Constitucional", "Aula 04", "Direitos Sociais.", "Alto", null, "Concluído", 20.0, 15.0, 0.75, "Sim"],
+        ["Direito Constitucional", "Aula 05", "Nacionalidade.", "Médio", null, "Concluído", 10.0, 10.0, 1, "Sim"],
+        ["Direito Constitucional", "Aula 06", "Direitos políticos.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Constitucional", "Aula 07", "Partidos políticos.", "Baixo", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Constitucional", "Aula 08", "Organização político-administrativa. Repartição de competências.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Constitucional", "Aula 09", "Administração Pública.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Constitucional", "Aula 10", "Poder Legislativo.", "Baixo", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Constitucional", "Aula 11", "Processo Legislativo; Reforma Constitucional.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Constitucional", "Aula 12", "Poder Executivo.", "Baixo", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Constitucional", "Aula 13", "Poder Judiciário.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Constitucional", "Aula 14", "Funções essenciais à Justiça.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Constitucional", "Aula 15", "Ordem Social.", "Baixo", null, "Pendente", null, null, 0, "Não"],
+        ["Língua Portuguesa", "Aula 00", "Regras de acentuação gráfica e ortografia oficial.", "Baixo", null, "Concluído", null, null, 0, "Não"],
+        ["Língua Portuguesa", "Aula 01", "Substantivo, adjetivo, advérbio, artigo, numeral e interjeição.", "Baixo", null, "Concluído", null, null, 0, "Não"],
+        ["Língua Portuguesa", "Aula 02", "Preposição e conjunção (conectivos e relações de sentido).", "Alto", null, "Concluído", null, null, 0, "Não"],
+        ["Língua Portuguesa", "Aula 03", "Pronomes e regras de colocação pronominal (próclise, mesóclise e ênclise).", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Língua Portuguesa", "Aula 04", "Verbos (conjugação, tempos e modos verbais).", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Língua Portuguesa", "Aula 05", "Correlação verbal e vozes do verbo (ativa, passiva e reflexiva).", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Língua Portuguesa", "Aula 06", "Formação de palavras (derivação e composição).", "Baixo", null, "Pendente", null, null, 0, "Não"],
+        ["Língua Portuguesa", "Aula 07", "Sintaxe da oração e termos oracionais (sujeito, predicado, complementos).", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Língua Portuguesa", "Aula 08", "Período composto: relações de coordenação entre orações e entre termos.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Língua Portuguesa", "Aula 09", "Pontuação (emprego da vírgula, dois-pontos, travessão, etc.).", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Língua Portuguesa", "Aula 10", "Concordância verbal e nominal.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Língua Portuguesa", "Aula 11", "Regência verbal e nominal, além do uso da crase.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Língua Portuguesa", "Aula 12", "Mecanismos de coesão e coerência na construção do texto.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Língua Portuguesa", "Aula 13", "Semântica e significação das palavras (sinonímia, antonímia, conotação e denotação).", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Língua Portuguesa", "Aula 14", "Compreensão e interpretação de textos, tipologia textual e funções da linguagem.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Língua Portuguesa", "Aula 15", "Variação linguística.", "Baixo", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Administrativo", "Aula 00", "Regime jurídico-administrativo. Princípios expressos e implícitos da Adm. Pública.", "Médio", null, "Concluído", 20.0, 16.0, 0.8, "Sim"],
+        ["Direito Administrativo", "Aula 01", "Estado, governo e administração pública: conceitos, elementos, poderes, natureza e fins.", "Baixo", null, "Concluído", 25.0, 15.0, 0.6, "Sim"],
+        ["Direito Administrativo", "Aula 02", "Organização administrativa. Centralização, descentralização. Adm. Direta e Indireta.", "Alto", null, "Concluído", 19.0, 12.0, 0.6315789474, "Sim"],
+        ["Direito Administrativo", "Aula 03", "Fundações públicas. Empresas públicas. Sociedades de economia mista.", "Médio", null, "Concluído", 15.0, 10.0, 0.6666666667, "Sim"],
+        ["Direito Administrativo", "Aula 04", "Entidades paraestatais e terceiro setor. Serviços sociais autônomos. OS e OSCIP.", "Baixo", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Administrativo", "Aula 05", "Poderes e deveres da Administração Pública.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Administrativo", "Aula 06", "Atos administrativos.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Administrativo", "Aula 07", "Licitações e Contratos Administrativos. Lei nº 14.133/2021 (licitações - parte 1).", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Administrativo", "Aula 08", "Licitações e Contratos Administrativos. Lei nº 14.133/2021 (licitações - parte 2).", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Administrativo", "Aula 09", "Licitações e Contratos Administrativos. Lei nº 14.133/2021 (contratos).", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Administrativo", "Aula 10", "Serviços públicos. Lei nº 8.987/1995.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Administrativo", "Aula 11", "Lei nº 11.079/2004 (PPP). Consórcios públicos: Lei nº 11.107/2005.", "Baixo", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Administrativo", "Aula 12", "Convênios e instrumentos congêneres.", "Baixo", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Administrativo", "Aula 13", "Controle da Administração Pública.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Administrativo", "Aula 14", "Responsabilidade civil do Estado.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Administrativo", "Aula 15", "Agentes públicos. Disposições constitucionais e doutrinárias. Cargo, emprego e função.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Administrativo", "Aula 16", "Processo administrativo: Lei nº 9.784/1999.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Administrativo", "Aula 17", "Improbidade administrativa: Lei nº 8.429/1992.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Administrativo", "Aula 18", "Lei de Acesso à Informação: Lei nº 12.527/2011 e alterações.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Administrativo", "Aula 19", "LINDB - Lei de Introdução às normas do Direito Brasileiro (Decreto-Lei nº 4.657/1942).", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Direito do Trabalho", "Aula 00", "Apresentação do curso. Trecho teórico demonstrativo sobre Jornada de Trabalho.", "Alto", null, "Concluído", 43.0, 17.0, 0.3953488372, "Sim"],
+        ["Direito do Trabalho", "Aula 01", "Princípios e fontes do Direito do Trabalho. Direitos Constitucionais. Renúncia e transação.", "Médio", null, "Concluído", 20.0, 15.0, 0.75, "Não"],
+        ["Direito do Trabalho", "Aula 02", "Relações de trabalho e emprego. Figura jurídica do empregado e do empregador.", "Alto", null, "Concluído", 24.0, 20.0, 0.8333333333, "Não"],
+        ["Direito do Trabalho", "Aula 03", "Terceirização trabalhista.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito do Trabalho", "Aula 04", "Contrato de trabalho. Alteração, suspensão e interrupção. Poderes do empregador.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito do Trabalho", "Aula 05", "Término do contrato de trabalho. Aviso prévio. Garantias provisórias de emprego.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito do Trabalho", "Aula 06", "Jornada de trabalho e descansos.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito do Trabalho", "Aula 07", "Remuneração e salário. Equiparação salarial.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito do Trabalho", "Aula 08", "Férias. Prescrição e decadência.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito do Trabalho", "Aula 09", "Segurança e Saúde do Trabalho. Cipa. Proteção ao trabalho do menor e da mulher.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Direito do Trabalho", "Aula 10", "Comissões de Conciliação Prévia. Direito Coletivo do Trabalho.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Direito do Trabalho", "Aula 11", "FGTS.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Direito do Trabalho", "Aula 12", "Sindicatos. Greve.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Direito do Trabalho", "Aula 13", "Trabalho doméstico.", "Baixo", null, "Pendente", null, null, 0, "Não"],
+        ["Direito do Trabalho", "Aula 14", "Revisão Acelerada em Videoaulas e Resumos.", "Baixo", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Processual do Trabalho", "Aula 00", "Teoria geral do processo do trabalho, princípios e organização da Justiça do Trabalho.", "Médio", null, "Concluído", 15.0, 9.0, 0.6, "Sim"],
+        ["Direito Processual do Trabalho", "Aula 01", "Competência da Justiça do Trabalho.", "Alto", null, "Concluído", 12.0, 6.0, 0.5, "Sim"],
+        ["Direito Processual do Trabalho", "Aula 02", "Serviços auxiliares da Justiça do Trabalho, partes, procuradores e Ministério Público.", "Médio", null, "Concluído", null, null, 0, "Não"],
+        ["Direito Processual do Trabalho", "Aula 03", "Prazos processuais, custas, nulidades processuais e petição inicial.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Processual do Trabalho", "Aula 04", "Notificação do reclamado, resposta do réu e revelia.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Processual do Trabalho", "Aula 05", "Audiência, provas no processo do trabalho, sentença, coisa julgada, ritos.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Processual do Trabalho", "Aula 06", "Recursos no processo do trabalho (teoria geral e recursos em espécie).", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Processual do Trabalho", "Aula 07", "Liquidação de sentença e processo de execução.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Processual do Trabalho", "Aula 08", "Procedimentos especiais trabalhistas.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Processual do Trabalho", "Aula 09", "Dissídio coletivo de trabalho e ação de cumprimento.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Processual do Trabalho", "Aula 10", "Processo Judicial Eletrônico (PJe).", "Baixo", null, "Pendente", null, null, 0, "Não"],
+        ["Direito Processual do Trabalho", "Aula 11", "Dicas e tópicos para revisão de Direito Processual do Trabalho.", "Baixo", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 00", "Evolução da administração. Processo administrativo: funções de administração.", "Alto", null, "Concluído", 15.0, 9.0, 0.6, "Sim"],
+        ["Administração Pública e Gestão", "Aula 01", "Processo de planejamento: planejamento estratégico, tático e operacional.", "Alto", null, "Concluído", 24.0, 20.0, 0.8333333333, "Sim"],
+        ["Administração Pública e Gestão", "Aula 02", "Planejamento estratégico: SWOT, cenários, matriz BCG, Ansoff, BSC.", "Alto", null, "Em Andamento", null, null, 0, "Não"],
+        ["Direito Constitucional / Administração Pública e Gestão", "Aula 03", "Planejamento tático e operacional: 5W2H, causa e efeito, matriz GUT, etc.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 04", "Organização: estrutura organizacional, departamentalização, centralização/descentralização.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 05", "Direção e liderança.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 06", "Motivação.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 07", "Comunicação. Comunicação humana e nas organizações.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 08", "Controle e avaliação de desempenho. Tipos e indicadores. Gestão por processos.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 09", "Gestão de processos.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 10", "Gestão de projetos.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 11", "Gestão de riscos.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 12", "Gestão da qualidade.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 13", "Gestão de pessoas.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 14", "Conceitos básicos de gestão de pessoas: recrutamento, seleção, competências, etc.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 15", "Governança pública.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 16", "Gestão pública e governança. Novas formas de gestão pública.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 17", "Reformas na administração pública e o PDRAE.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 18", "Gestão de resultados na produção do serviço público.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 19", "Transparência e controle social na administração pública. Acesso à informação.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 20", "Ética e função pública.", "Médio", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 21", "Governo eletrônico.", "Baixo", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 22", "Tecnologias na gestão pública. Acessibilidade.", "Baixo", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 23", "Licitação e contratos em organizações públicas.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 24", "Orçamento público e finanças públicas. Conceitos e princípios.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 25", "Ciclo orçamentário.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 26", "PPA, LDO, LOA. Receita e despesa pública. Execução orçamentária.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 27", "Lei de Responsabilidade Fiscal (LRF): Lei Complementar nº 101/2000.", "Alto", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 28", "Estatística descritiva.", "Baixo", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 29", "Gestão de resíduos.", "Baixo", null, "Pendente", null, null, 0, "Não"],
+        ["Administração Pública e Gestão", "Aula 30", "Práticas de sustentabilidade.", "Médio", null, "Pendente", null, null, 0, "Não"]
+      ],
+      "revisoes": [
+        ["Direito Constitucional", "Revisão R1", "Aula 00, Aula 01, Aula 02", null, 35.0, 28.0, 0.8, "Sim", "Concluída"],
+        ["Direito Constitucional", "Revisão R2", "Aula 03, Aula 04, Aula 05", null, null, null, 0, "Não", "Pendente"],
+        ["Direito Constitucional", "Revisão R3", "Aula 06, Aula 07, Aula 08", null, null, null, 0, "Não", "Pendente"],
+        ["Direito Constitucional", "Revisão R4", "Aula 09, Aula 10, Aula 11", null, null, null, 0, "Não", "Pendente"],
+        ["Direito Constitucional", "Revisão R5", "Aula 12, Aula 13, Aula 14", null, null, null, 0, "Não", "Pendente"],
+        ["Direito Constitucional", "Revisão Final", "Aula 15", null, null, null, 0, "Não", "Pendente"],
+        ["Língua Portuguesa", "Revisão R1", "Aula 00, Aula 01, Aula 02", null, null, null, 0, "Não", "Pendente"],
+        ["Língua Portuguesa", "Revisão R2", "Aula 03, Aula 04, Aula 05", null, null, null, 0, "Não", "Pendente"],
+        ["Língua Portuguesa", "Revisão R3", "Aula 06, Aula 07, Aula 08", null, null, null, 0, "Não", "Pendente"],
+        ["Língua Portuguesa", "Revisão R4", "Aula 09, Aula 10, Aula 11", null, null, null, 0, "Não", "Pendente"],
+        ["Língua Portuguesa", "Revisão R5", "Aula 12, Aula 13, Aula 14", null, null, null, 0, "Não", "Pendente"],
+        ["Língua Portuguesa", "Revisão Final", "Aula 15", null, null, null, 0, "Não", "Pendente"],
+        ["Direito Administrativo", "Revisão R1", "Aula 00, Aula 01, Aula 02", null, null, null, 0, "Não", "Pendente"],
+        ["Direito Administrativo", "Revisão R2", "Aula 03, Aula 04, Aula 05", null, null, null, 0, "Não", "Pendente"],
+        ["Direito Administrativo", "Revisão R3", "Aula 06, Aula 07, Aula 08", null, null, null, 0, "Não", "Pendente"],
+        ["Direito Administrativo", "Revisão R4", "Aula 09, Aula 10, Aula 11", null, null, null, 0, "Não", "Pendente"],
+        ["Direito Administrativo", "Revisão R5", "Aula 12, Aula 13, Aula 14", null, null, null, 0, "Não", "Pendente"],
+        ["Direito Administrativo", "Revisão R6", "Aula 15, Aula 16, Aula 17", null, null, null, 0, "Não", "Pendente"],
+        ["Direito Administrativo", "Revisão Final", "Aula 18, Aula 19", null, null, null, 0, "Não", "Pendente"],
+        ["Direito do Trabalho", "Revisão R1", "Aula 00, Aula 01, Aula 02", null, null, null, 0, "Não", "Pendente"],
+        ["Direito do Trabalho", "Revisão R2", "Aula 03, Aula 04, Aula 05", null, null, null, 0, "Não", "Pendente"],
+        ["Direito do Trabalho", "Revisão R3", "Aula 06, Aula 07, Aula 08", null, null, null, 0, "Não", "Pendente"],
+        ["Direito do Trabalho", "Revisão R4", "Aula 09, Aula 10, Aula 11", null, null, null, 0, "Não", "Pendente"],
+        ["Direito do Trabalho", "Revisão R5", "Aula 12, Aula 13, Aula 14", null, null, null, 0, "Não", "Pendente"],
+        ["Direito Processual do Trabalho", "Revisão R1", "Aula 00, Aula 01, Aula 02", null, null, null, 0, "Não", "Pendente"],
+        ["Direito Processual do Trabalho", "Revisão R2", "Aula 03, Aula 04, Aula 05", null, null, null, 0, "Não", "Pendente"],
+        ["Direito Processual do Trabalho", "Revisão R3", "Aula 06, Aula 07, Aula 08", null, null, null, 0, "Não", "Pendente"],
+        ["Direito Processual do Trabalho", "Revisão R4", "Aula 09, Aula 10, Aula 11", null, null, null, 0, "Não", "Pendente"],
+        ["Administração Pública e Gestão", "Revisão R1", "Aula 00, Aula 01, Aula 02", null, null, null, 0, "Não", "Pendente"],
+        ["Administração Pública e Gestão", "Revisão R2", "Aula 03, Aula 04, Aula 05", null, null, null, 0, "Não", "Pendente"],
+        ["Administração Pública e Gestão", "Revisão R3", "Aula 06, Aula 07, Aula 08", null, null, null, 0, "Não", "Pendente"],
+        ["Administração Pública e Gestão", "Revisão R4", "Aula 09, Aula 10, Aula 11", null, null, null, 0, "Não", "Pendente"],
+        ["Administração Pública e Gestão", "Revisão R5", "Aula 12, Aula 13, Aula 14", null, null, null, 0, "Não", "Pendente"],
+        ["Administração Pública e Gestão", "Revisão R6", "Aula 15, Aula 16, Aula 17", null, null, null, 0, "Não", "Pendente"],
+        ["Administração Pública e Gestão", "Revisão R7", "Aula 18, Aula 19, Aula 20", null, null, null, 0, "Não", "Pendente"],
+        ["Administração Pública e Gestão", "Revisão R8", "Aula 21, Aula 22, Aula 23", null, null, null, 0, "Não", "Pendente"],
+        ["Administração Pública e Gestão", "Revisão R9", "Aula 24, Aula 25, Aula 26", null, null, null, 0, "Não", "Pendente"],
+        ["Administração Pública e Gestão", "Revisão R10", "Aula 27, Aula 28, Aula 29", null, null, null, 0, "Não", "Pendente"],
+        ["Administração Pública e Gestão", "Revisão Final", "Aula 30", null, null, null, 0, "Não", "Pendente"]
+      ]
+    };
+
+    function buildInitialState() {
+      const aulas = (RAW_INITIAL_JSON.cronograma || []).map((row, idx) => ({
+        id: idx + 1,
+        disciplina: normalizeDisciplina(row[0]),
+        aula: String(row[1] || "").trim(),
+        conteudo: String(row[2] || "").trim(),
+        relevancia: String(row[3] || "Médio").trim(),
+        dataEstudo: row[4] ? String(row[4]).trim() : "",
+        status: String(row[5] || "Pendente").trim(),
+        questoes: Number(row[6]) || 0,
+        acertos: Number(row[7]) || 0,
+        anotouErros: String(row[9] || "Não").trim() === "Sim" ? "Sim" : "Não"
+      }));
+
+      const revisoes = (RAW_INITIAL_JSON.revisoes || []).map((row, idx) => ({
+        id: `REV-${idx + 1}`,
+        disciplina: normalizeDisciplina(row[0]),
+        identificador: String(row[1] || "").trim(),
+        aulasTrio: String(row[2] || "").trim(),
+        dataRevisao: row[3] ? String(row[3]).trim() : "",
+        questoes: Number(row[4]) || 0,
+        acertos: Number(row[5]) || 0,
+        cadernoOk: String(row[7] || "Não").trim() === "Sim" ? "Sim" : "Não",
+        status: String(row[8] || "Pendente").trim()
+      }));
+
+      return {
+        aulas,
+        revisoes,
+        updatedAt: new Date().toISOString()
+      };
+    }
+
+    // =========================================================================
+    // 2. ESTADO GLOBAL E SINCRONIZAÇÃO FIREBASE REALTIME (REST + EVENTSOURCE)
+    // =========================================================================
+    let currentRoom = (localStorage.getItem("trt_fcc_active_room") || DEFAULT_ROOM_CODE).toUpperCase();
+    let state = loadLocalRoomState(currentRoom) || buildInitialState();
+    let eventSource = null;
+    let pollingTimer = null;
+    let isWritingToFirebase = false;
+
+    function getRoomStorageKey(room) {
+      return `trt_fcc_room_data_${room}`;
+    }
+
+    function getRoomUrl(room) {
+      return `${FIREBASE_DB_URL}/salas/${encodeURIComponent(room)}.json`;
+    }
+
+    function loadLocalRoomState(room) {
+      try {
+        const raw = localStorage.getItem(getRoomStorageKey(room));
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed.aulas) && Array.isArray(parsed.revisoes)) {
+          return parsed;
+        }
+      } catch (err) {
+        console.warn("Falha ao ler localStorage:", err);
+      }
+      return null;
+    }
+
+    function saveLocalRoomState(room, dataObj) {
+      try {
+        localStorage.setItem(getRoomStorageKey(room), JSON.stringify(dataObj));
+      } catch (err) {
+        console.warn("Falha ao salvar no localStorage:", err);
+      }
+    }
+
+    function updateSyncUI(statusText, mode = "realtime") {
+      const statusEl = document.getElementById("sync-status-text");
+      const dotEl = document.getElementById("sync-dot");
+      const clockEl = document.getElementById("last-sync-clock");
+
+      statusEl.textContent = statusText;
+      if (mode === "saving") {
+        statusEl.className = "font-semibold text-amber-600 dark:text-amber-400";
+        dotEl.className = "relative inline-flex rounded-full w-2.5 h-2.5 bg-amber-500";
+      } else if (mode === "offline") {
+        statusEl.className = "font-semibold text-rose-600 dark:text-rose-400";
+        dotEl.className = "relative inline-flex rounded-full w-2.5 h-2.5 bg-rose-500";
+      } else {
+        statusEl.className = "font-semibold text-emerald-600 dark:text-emerald-400";
+        dotEl.className = "pulse-dot relative inline-flex rounded-full w-2.5 h-2.5 bg-emerald-500";
+      }
+
+      const now = new Date();
+      clockEl.textContent = now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    }
+
+    async function pushStateToFirebase(showSavedToast = false) {
+      state.updatedAt = new Date().toISOString();
+      saveLocalRoomState(currentRoom, state);
+      renderAll();
+      updateSyncUI("Salvando...", "saving");
+
+      isWritingToFirebase = true;
+      try {
+        const res = await fetch(getRoomUrl(currentRoom), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(state)
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        updateSyncUI("Sincronizado na nuvem", "realtime");
+        if (showSavedToast) showToast("Salvo e sincronizado na nuvem!", "success");
+      } catch (err) {
+        console.error("Erro ao enviar PUT para Firebase:", err);
+        updateSyncUI("Salvo localmente (sem rede)", "offline");
+      } finally {
+        setTimeout(() => { isWritingToFirebase = false; }, 350);
+      }
+    }
+
+    async function fetchAndInitRoom(room) {
+      updateSyncUI("Conectando em tempo real...", "saving");
+      try {
+        const res = await fetch(getRoomUrl(room));
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const remoteData = await res.json();
+
+        if (!remoteData || !Array.isArray(remoteData.aulas) || !Array.isArray(remoteData.revisoes)) {
+          // Sala ainda não existe na nuvem ou veio nula: envia dados iniciais via PUT e salva no localStorage
+          const seed = loadLocalRoomState(room) || buildInitialState();
+          state = seed;
+          saveLocalRoomState(room, state);
+          renderAll();
+          await pushStateToFirebase(false);
+        } else {
+          state = remoteData;
+          saveLocalRoomState(room, state);
+          renderAll();
+          updateSyncUI("Sincronizado na nuvem", "realtime");
+        }
+      } catch (err) {
+        console.error("Erro no GET inicial do Firebase:", err);
+        const localFallback = loadLocalRoomState(room);
+        if (localFallback) {
+          state = localFallback;
+          renderAll();
+        }
+        updateSyncUI("Modo local (verifique conexão)", "offline");
+      }
+    }
+
+    function applyIncomingRemotePayload(payload) {
+      if (!payload || isWritingToFirebase) return;
+      if (Array.isArray(payload.aulas) && Array.isArray(payload.revisoes)) {
+        if (payload.updatedAt && state.updatedAt && payload.updatedAt === state.updatedAt) {
+          return;
+        }
+        state = payload;
+        saveLocalRoomState(currentRoom, state);
+        renderAll();
+        updateSyncUI("Conectado em tempo real", "realtime");
+      }
+    }
+
+    function startRealtimeListeners(room) {
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
+      if (pollingTimer) {
+        clearInterval(pollingTimer);
+        pollingTimer = null;
+      }
+
+      // 1. EventSource SSE para eventos 'put' e 'patch' instantâneos
+      try {
+        eventSource = new EventSource(getRoomUrl(room));
+        eventSource.addEventListener("put", (event) => {
+          try {
+            const msg = JSON.parse(event.data);
+            if (msg && msg.path === "/" && msg.data) {
+              applyIncomingRemotePayload(msg.data);
+            } else if (msg && msg.data) {
+              // Se recebeu atualização parcial, faz GET limpo para garantir consistência
+              silentPollRoom(room);
+            }
+          } catch (e) {
+            console.warn("Erro ao processar evento PUT SSE:", e);
+          }
+        });
+        eventSource.addEventListener("patch", () => {
+          silentPollRoom(room);
+        });
+        eventSource.onerror = () => {
+          // O fallback de polling a cada 8s mantém a sincronização ativa
+        };
+      } catch (err) {
+        console.warn("EventSource indisponível neste navegador:", err);
+      }
+
+      // 2. Fallback de polling a cada 8 segundos
+      pollingTimer = setInterval(() => {
+        silentPollRoom(room);
+      }, 8000);
+    }
+
+    async function silentPollRoom(room) {
+      if (isWritingToFirebase) return;
+      try {
+        const res = await fetch(`${getRoomUrl(room)}?t=${Date.now()}`);
+        if (!res.ok) return;
+        const remoteData = await res.json();
+        if (remoteData && Array.isArray(remoteData.aulas) && Array.isArray(remoteData.revisoes)) {
+          if (remoteData.updatedAt !== state.updatedAt) {
+            state = remoteData;
+            saveLocalRoomState(room, state);
+            renderAll();
+            updateSyncUI("Conectado em tempo real", "realtime");
+          }
+        }
+      } catch {
+        // Silencioso durante polling em segundo plano
+      }
+    }
+
+    window.changeRoomCode = async function(rawCode) {
+      const cleaned = String(rawCode || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "") || DEFAULT_ROOM_CODE;
+      currentRoom = cleaned;
+      localStorage.setItem("trt_fcc_active_room", currentRoom);
+      document.getElementById("room-code-input").value = currentRoom;
+
+      const cached = loadLocalRoomState(currentRoom);
+      if (cached) {
+        state = cached;
+        renderAll();
+      }
+      await fetchAndInitRoom(currentRoom);
+      startRealtimeListeners(currentRoom);
+      showToast(`Sala alterada para ${currentRoom}`, "success");
+    };
+
+    window.copyRoomCode = function() {
+      const input = document.getElementById("room-code-input");
+      input.select();
+      document.execCommand("copy");
+      showToast(`Código "${currentRoom}" copiado!`, "success");
+    };
+
+    window.forceSyncNow = async function() {
+      const icon = document.getElementById("sync-spin-icon");
+      if (icon) icon.classList.add("animate-spin");
+      await fetchAndInitRoom(currentRoom);
+      if (icon) icon.classList.remove("animate-spin");
+      showToast("Sincronização concluída!", "success");
+    };
+
+    // =========================================================================
+    // 3. CÁLCULOS, REGRA DOS 3 TÓPICOS E RENDERIZAÇÃO
+    // =========================================================================
+    function calcPercent(acertos, questoes) {
+      const q = Number(questoes) || 0;
+      const a = Number(acertos) || 0;
+      if (q <= 0) return 0;
+      return (a / q) * 100;
+    }
+
+    function formatPctBR(val) {
+      return `${Number(val || 0).toFixed(1).replace(".", ",")}%`;
+    }
+
+    function renderPercentPill(acertos, questoes) {
+      const q = Number(questoes) || 0;
+      if (q <= 0) {
+        return `<span class="text-xs font-mono text-slate-400">0,0%</span>`;
+      }
+      const pct = calcPercent(acertos, q);
+      const cls = pct >= 80
+        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+        : pct >= 65
+          ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30"
+          : "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30";
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold font-mono border ${cls}">${formatPctBR(pct)}</span>`;
+    }
+
+    // Regra dos 3 Tópicos: revisão está pronta quando todas as aulas do trio estão Concluídas e a revisão ainda não foi Concluída
+    function isRevisaoReady(rev) {
+      if (rev.status === "Concluída") return false;
+      const aulaMatches = String(rev.aulasTrio || "").match(/Aula\s+\d+/gi);
+      if (!aulaMatches || aulaMatches.length === 0) return false;
+      const aulasDisc = state.aulas.filter(a => a.disciplina === rev.disciplina);
+      return aulaMatches.every(label => {
+        const found = aulasDisc.find(a => a.aula.toLowerCase() === label.toLowerCase());
+        return found && found.status === "Concluído";
+      });
+    }
+
+    function renderAll() {
+      renderDashboard();
+      renderCronograma();
+      renderRevisoes();
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function renderDashboard() {
+      const aulas = state.aulas || [];
+      const revisoes = state.revisoes || [];
+
+      const totalAulas = aulas.length;
+      const concluidas = aulas.filter(a => a.status === "Concluído").length;
+      const andamento = aulas.filter(a => a.status === "Em Andamento").length;
+      const pctProgressoGeral = totalAulas > 0 ? (concluidas / totalAulas) * 100 : 0;
+
+      const qAulas = aulas.reduce((s, a) => s + (Number(a.questoes) || 0), 0);
+      const acAulas = aulas.reduce((s, a) => s + (Number(a.acertos) || 0), 0);
+      const qRevs = revisoes.reduce((s, r) => s + (Number(r.questoes) || 0), 0);
+      const acRevs = revisoes.reduce((s, r) => s + (Number(r.acertos) || 0), 0);
+
+      const questoesTotal = qAulas + qRevs;
+      const acertosTotal = acAulas + acRevs;
+      const pctAcertosGeral = questoesTotal > 0 ? (acertosTotal / questoesTotal) * 100 : 0;
+
+      const revsConcluidas = revisoes.filter(r => r.status === "Concluída").length;
+      const revsProntas = revisoes.filter(isRevisaoReady);
+
+      document.getElementById("kpi-total-aulas").textContent = totalAulas;
+      document.getElementById("badge-aulas-total").textContent = totalAulas;
+      document.getElementById("kpi-concluidas").textContent = concluidas;
+      document.getElementById("kpi-andamento-sub").textContent = `${andamento} em andamento`;
+      document.getElementById("kpi-progresso-geral").textContent = formatPctBR(pctProgressoGeral);
+      document.getElementById("kpi-progresso-bar").style.width = `${Math.min(100, pctProgressoGeral)}%`;
+
+      document.getElementById("kpi-questoes-total").textContent = questoesTotal;
+      document.getElementById("kpi-acertos-raw").textContent = `${acertosTotal} acertos totais`;
+      document.getElementById("kpi-acertos-geral").textContent = formatPctBR(pctAcertosGeral);
+
+      document.getElementById("kpi-revisoes-concluidas").textContent = `${revsConcluidas}/${revisoes.length}`;
+      document.getElementById("kpi-revisoes-prontas-sub").textContent = `${revsProntas.length} prontas agora`;
+      document.getElementById("badge-revisoes-prontas").textContent = revsProntas.length;
+
+      // Alerta Regra dos 3 Tópicos
+      const banner = document.getElementById("revision-alert-banner");
+      if (revsProntas.length > 0) {
+        banner.classList.remove("hidden");
+        document.getElementById("alert-ready-count").textContent = `${revsProntas.length} ${revsProntas.length === 1 ? "pronta" : "prontas"}`;
+        document.getElementById("alert-ready-chips").innerHTML = revsProntas.map(r => `
+          <button onclick="goToRevisao('${r.id}')" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-navy-900 text-slate-800 dark:text-amber-300 border border-amber-400/50 hover:border-amber-400 shadow-sm transition">
+            <span>${r.disciplina} — ${r.identificador}</span>
+            <span class="font-mono text-[11px] text-slate-500 dark:text-slate-400">(${r.aulasTrio})</span>
+          </button>
+        `).join("");
+      } else {
+        banner.classList.add("hidden");
+      }
+
+      // Tabela por Disciplina
+      let sumTot = 0, sumConc = 0, sumAnd = 0, sumPend = 0, sumQ = 0, sumAc = 0;
+      const tbody = document.getElementById("dashboard-disciplinas-tbody");
+
+      tbody.innerHTML = DISCIPLINAS_ORDEM.map(disc => {
+        const list = aulas.filter(a => a.disciplina === disc);
+        const tot = list.length;
+        const conc = list.filter(a => a.status === "Concluído").length;
+        const andam = list.filter(a => a.status === "Em Andamento").length;
+        const pend = list.filter(a => a.status === "Pendente").length;
+        const progPct = tot > 0 ? (conc / tot) * 100 : 0;
+
+        const qDiscAulas = list.reduce((s, a) => s + (Number(a.questoes) || 0), 0);
+        const acDiscAulas = list.reduce((s, a) => s + (Number(a.acertos) || 0), 0);
+        const revDisc = revisoes.filter(r => r.disciplina === disc);
+        const qDiscRev = revDisc.reduce((s, r) => s + (Number(r.questoes) || 0), 0);
+        const acDiscRev = revDisc.reduce((s, r) => s + (Number(r.acertos) || 0), 0);
+
+        const qDisc = qDiscAulas + qDiscRev;
+        const acDisc = acDiscAulas + acDiscRev;
+
+        sumTot += tot;
+        sumConc += conc;
+        sumAnd += andam;
+        sumPend += pend;
+        sumQ += qDisc;
+        sumAc += acDisc;
+
+        return `
+          <tr onclick="filterCronogramaByDisciplina('${disc.replace(/'/g, "\\'")}')" class="hover:bg-slate-50 dark:hover:bg-navy-850/70 cursor-pointer transition">
+            <td class="py-3.5 px-4 font-semibold text-slate-900 dark:text-white">${disc}</td>
+            <td class="py-3.5 px-3 text-center font-mono text-slate-600 dark:text-slate-300">${tot}</td>
+            <td class="py-3.5 px-3 text-center font-mono font-bold text-teal-600 dark:text-teal-400">${conc}</td>
+            <td class="py-3.5 px-3 text-center font-mono text-amber-600 dark:text-amber-400">${andam}</td>
+            <td class="py-3.5 px-3 text-center font-mono text-slate-500 dark:text-slate-400">${pend}</td>
+            <td class="py-3.5 px-4">
+              <div class="flex items-center gap-2.5">
+                <div class="flex-1 bg-slate-100 dark:bg-slate-800 rounded-full h-2 overflow-hidden">
+                  <div class="bg-teal-500 h-2 rounded-full transition-all duration-300" style="width: ${progPct}%"></div>
+                </div>
+                <span class="text-xs font-mono font-bold w-12 text-right">${formatPctBR(progPct)}</span>
+              </div>
+            </td>
+            <td class="py-3.5 px-3 text-right font-mono text-slate-700 dark:text-slate-300">${qDisc}</td>
+            <td class="py-3.5 px-3 text-right font-mono text-slate-700 dark:text-slate-300">${acDisc}</td>
+            <td class="py-3.5 px-4 text-right">${renderPercentPill(acDisc, qDisc)}</td>
+          </tr>
+        `;
+      }).join("");
+
+      const totProgPct = sumTot > 0 ? (sumConc / sumTot) * 100 : 0;
+      document.getElementById("dashboard-disciplinas-tfoot").innerHTML = `
+        <tr>
+          <td class="py-3.5 px-4 text-slate-900 dark:text-white">TOTAL GERAL</td>
+          <td class="py-3.5 px-3 text-center font-mono">${sumTot}</td>
+          <td class="py-3.5 px-3 text-center font-mono text-teal-600 dark:text-teal-400">${sumConc}</td>
+          <td class="py-3.5 px-3 text-center font-mono text-amber-600 dark:text-amber-400">${sumAnd}</td>
+          <td class="py-3.5 px-3 text-center font-mono text-slate-500">${sumPend}</td>
+          <td class="py-3.5 px-4">
+            <div class="flex items-center gap-2.5">
+              <div class="flex-1 bg-slate-200 dark:bg-slate-700 rounded-full h-2 overflow-hidden">
+                <div class="bg-teal-500 h-2 rounded-full" style="width: ${totProgPct}%"></div>
+              </div>
+              <span class="text-xs font-mono font-extrabold text-teal-600 dark:text-teal-400 w-12 text-right">${formatPctBR(totProgPct)}</span>
+            </div>
+          </td>
+          <td class="py-3.5 px-3 text-right font-mono">${sumQ}</td>
+          <td class="py-3.5 px-3 text-right font-mono">${sumAc}</td>
+          <td class="py-3.5 px-4 text-right">${renderPercentPill(sumAc, sumQ)}</td>
+        </tr>
+      `;
+    }
+
+    window.renderCronograma = function() {
+      const qText = document.getElementById("cron-search").value.toLowerCase().trim();
+      const discFilter = document.getElementById("cron-disciplina").value;
+      const statusFilter = document.getElementById("cron-status").value;
+      const relFilter = document.getElementById("cron-relevancia").value;
+
+      const filtered = (state.aulas || []).filter(item => {
+        if (discFilter !== "TODAS" && item.disciplina !== discFilter) return false;
+        if (statusFilter !== "TODOS" && item.status !== statusFilter) return false;
+        if (relFilter !== "TODAS" && item.relevancia !== relFilter) return false;
+        if (qText) {
+          const blob = `${item.disciplina} ${item.aula} ${item.conteudo}`.toLowerCase();
+          if (!blob.includes(qText)) return false;
+        }
+        return true;
+      });
+
+      document.getElementById("cron-filtered-count").textContent = filtered.length;
+
+      document.getElementById("cronograma-tbody").innerHTML = filtered.map(a => {
+        const statusCls = a.status === "Concluído"
+          ? "bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/30"
+          : a.status === "Em Andamento"
+            ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30"
+            : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700";
+
+        return `
+          <tr class="hover:bg-slate-50/80 dark:hover:bg-navy-850/60 transition">
+            <td class="py-3 px-3 text-xs font-bold text-slate-700 dark:text-slate-300">${a.disciplina}</td>
+            <td class="py-3 px-2 font-mono text-xs font-bold text-teal-600 dark:text-teal-400 whitespace-nowrap">${a.aula}</td>
+            <td class="py-3 px-3 text-xs text-slate-700 dark:text-slate-200 leading-relaxed">${a.conteudo}</td>
+            <td class="py-3 px-2">
+              <select onchange="updateAula(${a.id}, 'relevancia', this.value)" class="w-full px-2 py-1.5 rounded-lg text-xs font-semibold bg-slate-50 dark:bg-navy-850 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200">
+                <option value="Alto" ${a.relevancia === "Alto" ? "selected" : ""}>Alto</option>
+                <option value="Médio" ${a.relevancia === "Médio" ? "selected" : ""}>Médio</option>
+                <option value="Baixo" ${a.relevancia === "Baixo" ? "selected" : ""}>Baixo</option>
+              </select>
+            </td>
+            <td class="py-3 px-2">
+              <select onchange="updateAula(${a.id}, 'status', this.value)" class="w-full px-2 py-1.5 rounded-lg text-xs font-bold border ${statusCls}">
+                <option value="Pendente" ${a.status === "Pendente" ? "selected" : ""}>Pendente</option>
+                <option value="Em Andamento" ${a.status === "Em Andamento" ? "selected" : ""}>Em Andamento</option>
+                <option value="Concluído" ${a.status === "Concluído" ? "selected" : ""}>Concluído</option>
+              </select>
+            </td>
+            <td class="py-3 px-2">
+              <input type="date" value="${a.dataEstudo || ""}" onchange="updateAula(${a.id}, 'dataEstudo', this.value)" class="w-full px-2 py-1.5 rounded-lg text-xs font-mono bg-slate-50 dark:bg-navy-850 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200" />
+            </td>
+            <td class="py-3 px-2 text-center">
+              <input type="number" min="0" value="${Number(a.questoes) || 0}" onchange="updateAula(${a.id}, 'questoes', Number(this.value))" class="w-16 px-2 py-1.5 rounded-lg text-xs font-mono text-center bg-slate-50 dark:bg-navy-850 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white" />
+            </td>
+            <td class="py-3 px-2 text-center">
+              <input type="number" min="0" value="${Number(a.acertos) || 0}" onchange="updateAula(${a.id}, 'acertos', Number(this.value))" class="w-16 px-2 py-1.5 rounded-lg text-xs font-mono text-center bg-slate-50 dark:bg-navy-850 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white" />
+            </td>
+            <td class="py-3 px-3 text-center">${renderPercentPill(a.acertos, a.questoes)}</td>
+            <td class="py-3 px-3 text-center">
+              <select onchange="updateAula(${a.id}, 'anotouErros', this.value)" class="px-2 py-1.5 rounded-lg text-xs font-bold border ${a.anotouErros === "Sim" ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30" : "bg-slate-50 dark:bg-navy-850 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700"}">
+                <option value="Não" ${a.anotouErros === "Não" ? "selected" : ""}>Não</option>
+                <option value="Sim" ${a.anotouErros === "Sim" ? "selected" : ""}>Sim</option>
+              </select>
+            </td>
+          </tr>
+        `;
+      }).join("");
+    };
+
+    window.renderRevisoes = function() {
+      const discFilter = document.getElementById("rev-disciplina").value;
+      const statusFilter = document.getElementById("rev-status").value;
+
+      const filtered = (state.revisoes || []).filter(rev => {
+        if (discFilter !== "TODAS" && rev.disciplina !== discFilter) return false;
+        const ready = isRevisaoReady(rev);
+        if (statusFilter === "PRONTA" && !ready) return false;
+        if (statusFilter === "Pendente" && rev.status !== "Pendente") return false;
+        if (statusFilter === "Concluída" && rev.status !== "Concluída") return false;
+        return true;
+      });
+
+      document.getElementById("revisoes-tbody").innerHTML = filtered.map(rev => {
+        const ready = isRevisaoReady(rev);
+        const rowHighlight = ready ? "bg-amber-500/[0.04]" : "";
+
+        return `
+          <tr id="rev-row-${rev.id}" class="${rowHighlight} hover:bg-slate-50/80 dark:hover:bg-navy-850/60 transition">
+            <td class="py-3 px-3 text-xs font-bold text-slate-700 dark:text-slate-300">${rev.disciplina}</td>
+            <td class="py-3 px-3 font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
+              ${rev.identificador}
+              ${ready ? `<span class="ml-1 inline-block px-1.5 py-0.5 rounded text-[10px] font-sans font-extrabold bg-amber-500 text-slate-950">PRONTA</span>` : ""}
+            </td>
+            <td class="py-3 px-3 text-xs font-mono text-slate-700 dark:text-slate-200">${rev.aulasTrio}</td>
+            <td class="py-3 px-2">
+              <input type="date" value="${rev.dataRevisao || ""}" onchange="updateRevisao('${rev.id}', 'dataRevisao', this.value)" class="w-full px-2 py-1.5 rounded-lg text-xs font-mono bg-slate-50 dark:bg-navy-850 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200" />
+            </td>
+            <td class="py-3 px-2 text-center">
+              <input type="number" min="0" value="${Number(rev.questoes) || 0}" onchange="updateRevisao('${rev.id}', 'questoes', Number(this.value))" class="w-16 px-2 py-1.5 rounded-lg text-xs font-mono text-center bg-slate-50 dark:bg-navy-850 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white" />
+            </td>
+            <td class="py-3 px-2 text-center">
+              <input type="number" min="0" value="${Number(rev.acertos) || 0}" onchange="updateRevisao('${rev.id}', 'acertos', Number(this.value))" class="w-16 px-2 py-1.5 rounded-lg text-xs font-mono text-center bg-slate-50 dark:bg-navy-850 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white" />
+            </td>
+            <td class="py-3 px-3 text-center">${renderPercentPill(rev.acertos, rev.questoes)}</td>
+            <td class="py-3 px-3 text-center">
+              <select onchange="updateRevisao('${rev.id}', 'cadernoOk', this.value)" class="px-2 py-1.5 rounded-lg text-xs font-bold border ${rev.cadernoOk === "Sim" ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30" : "bg-slate-50 dark:bg-navy-850 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700"}">
+                <option value="Não" ${rev.cadernoOk === "Não" ? "selected" : ""}>Não</option>
+                <option value="Sim" ${rev.cadernoOk === "Sim" ? "selected" : ""}>Sim</option>
+              </select>
+            </td>
+            <td class="py-3 px-3">
+              <select onchange="updateRevisao('${rev.id}', 'status', this.value)" class="w-full px-2 py-1.5 rounded-lg text-xs font-bold border ${rev.status === "Concluída" ? "bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/30" : "bg-slate-50 dark:bg-navy-850 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700"}">
+                <option value="Pendente" ${rev.status === "Pendente" ? "selected" : ""}>Pendente</option>
+                <option value="Concluída" ${rev.status === "Concluída" ? "selected" : ""}>Concluída</option>
+              </select>
+            </td>
+          </tr>
+        `;
+      }).join("");
+    };
+
+    // =========================================================================
+    // 4. EDIÇÃO INLINE COM SALVAMENTO IMEDIATO (LOCALSTORAGE + FIREBASE PUT)
+    // =========================================================================
+    window.updateAula = async function(id, field, value) {
+      const idx = state.aulas.findIndex(a => a.id === id);
+      if (idx === -1) return;
+
+      let cleanVal = value;
+      if (field === "questoes") {
+        cleanVal = Math.max(0, Number(value) || 0);
+        if ((Number(state.aulas[idx].acertos) || 0) > cleanVal) {
+          state.aulas[idx].acertos = cleanVal;
+        }
+      } else if (field === "acertos") {
+        const maxQ = Number(state.aulas[idx].questoes) || 0;
+        cleanVal = Math.max(0, Number(value) || 0);
+        if (maxQ > 0 && cleanVal > maxQ) cleanVal = maxQ;
+      }
+
+      state.aulas[idx][field] = cleanVal;
+      if (field === "status" && cleanVal === "Concluído" && !state.aulas[idx].dataEstudo) {
+        state.aulas[idx].dataEstudo = new Date().toISOString().split("T")[0];
+      }
+
+      await pushStateToFirebase(false);
+    };
+
+    window.updateRevisao = async function(id, field, value) {
+      const idx = state.revisoes.findIndex(r => r.id === id);
+      if (idx === -1) return;
+
+      let cleanVal = value;
+      if (field === "questoes") {
+        cleanVal = Math.max(0, Number(value) || 0);
+        if ((Number(state.revisoes[idx].acertos) || 0) > cleanVal) {
+          state.revisoes[idx].acertos = cleanVal;
+        }
+      } else if (field === "acertos") {
+        const maxQ = Number(state.revisoes[idx].questoes) || 0;
+        cleanVal = Math.max(0, Number(value) || 0);
+        if (maxQ > 0 && cleanVal > maxQ) cleanVal = maxQ;
+      }
+
+      state.revisoes[idx][field] = cleanVal;
+      if (field === "status" && cleanVal === "Concluída" && !state.revisoes[idx].dataRevisao) {
+        state.revisoes[idx].dataRevisao = new Date().toISOString().split("T")[0];
+      }
+
+      await pushStateToFirebase(false);
+    };
+
+    // =========================================================================
+    // 5. IMPORTAR (.XLSX / .JSON), EXPORTAR (.XLSX) E RESETAR BASE
+    // =========================================================================
+    window.handleFileImport = function(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const lowerName = file.name.toLowerCase();
+      const reader = new FileReader();
+
+      reader.onload = async function(e) {
+        try {
+          if (lowerName.endsWith(".json")) {
+            const parsed = JSON.parse(e.target.result);
+            if (Array.isArray(parsed.aulas) && Array.isArray(parsed.revisoes)) {
+              state = {
+                aulas: parsed.aulas,
+                revisoes: parsed.revisoes,
+                updatedAt: new Date().toISOString()
+              };
+            } else if (Array.isArray(parsed.cronograma) && Array.isArray(parsed.revisoes)) {
+              const aulas = parsed.cronograma.map((row, idx) => ({
+                id: idx + 1,
+                disciplina: normalizeDisciplina(row[0]),
+                aula: String(row[1] || "").trim(),
+                conteudo: String(row[2] || "").trim(),
+                relevancia: String(row[3] || "Médio").trim(),
+                dataEstudo: row[4] ? String(row[4]).trim() : "",
+                status: String(row[5] || "Pendente").trim(),
+                questoes: Number(row[6]) || 0,
+                acertos: Number(row[7]) || 0,
+                anotouErros: String(row[9] || "Não").trim() === "Sim" ? "Sim" : "Não"
+              }));
+              const revisoes = parsed.revisoes.map((row, idx) => ({
+                id: `REV-${idx + 1}`,
+                disciplina: normalizeDisciplina(row[0]),
+                identificador: String(row[1] || "").trim(),
+                aulasTrio: String(row[2] || "").trim(),
+                dataRevisao: row[3] ? String(row[3]).trim() : "",
+                questoes: Number(row[4]) || 0,
+                acertos: Number(row[5]) || 0,
+                cadernoOk: String(row[7] || "Não").trim() === "Sim" ? "Sim" : "Não",
+                status: String(row[8] || "Pendente").trim()
+              }));
+              state = { aulas, revisoes, updatedAt: new Date().toISOString() };
+            } else {
+              throw new Error("Formato JSON não reconhecido.");
+            }
+            await pushStateToFirebase(true);
+            return;
+          }
+
+          // Importação de planilha Excel (.xlsx / .xls)
+          const data = new Uint8Array(e.target.result);
+          const wb = XLSX.read(data, { type: "array", cellDates: true });
+
+          const cronSheetName = wb.SheetNames.find(n => n.toLowerCase().includes("cronograma")) || wb.SheetNames[0];
+          if (cronSheetName) {
+            const rows = XLSX.utils.sheet_to_json(wb.Sheets[cronSheetName], { header: 1 });
+            const headerIdx = rows.findIndex(r => Array.isArray(r) && r.some(c => String(c).toLowerCase().includes("disciplina")));
+            if (headerIdx !== -1) {
+              const importedAulas = [];
+              let seq = 1;
+              for (let i = headerIdx + 1; i < rows.length; i++) {
+                const r = rows[i];
+                if (!r || !r[0] || !r[1]) continue;
+                const aulaLabel = String(r[1]).trim();
+                if (!aulaLabel.toLowerCase().startsWith("aula")) continue;
+
+                let dt = "";
+                if (r[4] instanceof Date && !isNaN(r[4])) dt = r[4].toISOString().split("T")[0];
+                else if (r[4]) dt = String(r[4]).trim();
+
+                importedAulas.push({
+                  id: seq++,
+                  disciplina: normalizeDisciplina(r[0]),
+                  aula: aulaLabel,
+                  conteudo: String(r[2] || "").trim(),
+                  relevancia: String(r[3] || "Médio").trim(),
+                  dataEstudo: dt,
+                  status: String(r[5] || "Pendente").trim(),
+                  questoes: Number(r[6]) || 0,
+                  acertos: Number(r[7]) || 0,
+                  anotouErros: String(r[9] || "Não").trim() === "Sim" ? "Sim" : "Não"
+                });
+              }
+              if (importedAulas.length > 0) state.aulas = importedAulas;
+            }
+          }
+
+          const revSheetName = wb.SheetNames.find(n => n.toLowerCase().includes("revis"));
+          if (revSheetName) {
+            const rows = XLSX.utils.sheet_to_json(wb.Sheets[revSheetName], { header: 1 });
+            const headerIdx = rows.findIndex(r => Array.isArray(r) && r.some(c => String(c).toLowerCase().includes("disciplina")));
+            if (headerIdx !== -1) {
+              const importedRevs = [];
+              let rSeq = 1;
+              for (let i = headerIdx + 1; i < rows.length; i++) {
+                const r = rows[i];
+                if (!r || !r[0] || !r[1]) continue;
+                let dtRev = "";
+                if (r[3] instanceof Date && !isNaN(r[3])) dtRev = r[3].toISOString().split("T")[0];
+                else if (r[3]) dtRev = String(r[3]).trim();
+
+                importedRevs.push({
+                  id: `REV-${rSeq++}`,
+                  disciplina: normalizeDisciplina(r[0]),
+                  identificador: String(r[1] || "").trim(),
+                  aulasTrio: String(r[2] || "").trim(),
+                  dataRevisao: dtRev,
+                  questoes: Number(r[4]) || 0,
+                  acertos: Number(r[5]) || 0,
+                  cadernoOk: String(r[7] || "Não").trim() === "Sim" ? "Sim" : "Não",
+                  status: String(r[8] || "Pendente").trim()
+                });
+              }
+              if (importedRevs.length > 0) state.revisoes = importedRevs;
+            }
+          }
+
+          await pushStateToFirebase(true);
+        } catch (err) {
+          console.error("Erro ao importar arquivo:", err);
+          showToast("Erro ao importar arquivo. Verifique o formato.", "error");
+        } finally {
+          event.target.value = "";
+        }
+      };
+
+      if (lowerName.endsWith(".json")) {
+        reader.readAsText(file, "utf-8");
+      } else {
+        reader.readAsArrayBuffer(file);
+      }
+    };
+
+    window.exportToExcel = function() {
+      try {
+        const wb = XLSX.utils.book_new();
+
+        const cronRows = [
+          ["Disciplina", "Aula", "Conteúdo Programático", "Relevância FCC", "Data Estudo", "Status Estudo", "Qtd Questões", "Acertos", "% Acertos", "Anotou Erros?"]
+        ];
+        (state.aulas || []).forEach(a => {
+          const pct = a.questoes > 0 ? Number(((a.acertos / a.questoes) * 100).toFixed(2)) : 0;
+          cronRows.push([
+            a.disciplina, a.aula, a.conteudo, a.relevancia,
+            a.dataEstudo || "", a.status, Number(a.questoes) || 0, Number(a.acertos) || 0, pct, a.anotouErros
+          ]);
+        });
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(cronRows), "Cronograma de Estudos");
+
+        const revRows = [
+          ["Disciplina", "Identificador", "Aulas do Trio", "Data Revisão", "Qtd Questões", "Qtd Acertos", "% Aproveitamento", "Caderno de Erros Ok?", "Status da Revisão"]
+        ];
+        (state.revisoes || []).forEach(r => {
+          const pct = r.questoes > 0 ? Number(((r.acertos / r.questoes) * 100).toFixed(2)) : 0;
+          revRows.push([
+            r.disciplina, r.identificador, r.aulasTrio,
+            r.dataRevisao || "", Number(r.questoes) || 0, Number(r.acertos) || 0, pct, r.cadernoOk, r.status
+          ]);
+        });
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(revRows), "Gestão de Revisões");
+
+        const today = new Date().toISOString().split("T")[0];
+        XLSX.writeFile(wb, `Plano_de_Estudos_TRT_FCC_${currentRoom}_${today}.xlsx`);
+        showToast("Planilha .xlsx exportada!", "success");
+      } catch (err) {
+        console.error("Erro ao exportar .xlsx:", err);
+        showToast("Falha ao exportar planilha.", "error");
+      }
+    };
+
+    window.openResetModal = function() {
+      document.getElementById("reset-room-label").textContent = currentRoom;
+      const m = document.getElementById("reset-modal");
+      m.classList.remove("hidden");
+      m.classList.add("flex");
+    };
+
+    window.closeResetModal = function() {
+      const m = document.getElementById("reset-modal");
+      m.classList.add("hidden");
+      m.classList.remove("flex");
+    };
+
+    window.confirmResetBase = async function() {
+      state = buildInitialState();
+      closeResetModal();
+      await pushStateToFirebase(true);
+    };
+
+    // =========================================================================
+    // 6. NAVEGAÇÃO DE ABAS, FILTROS, TEMA E TOASTS
+    // =========================================================================
+    window.switchTab = function(tabName) {
+      ["dashboard", "cronograma", "revisoes"].forEach(name => {
+        const view = document.getElementById(`view-${name}`);
+        const btn = document.getElementById(`tab-${name}`);
+        if (name === tabName) {
+          view.classList.remove("hidden");
+          btn.classList.add("border-teal-500", "text-teal-600", "dark:text-teal-400", "font-semibold");
+          btn.classList.remove("border-transparent", "text-slate-500", "dark:text-slate-400", "font-medium");
+        } else {
+          view.classList.add("hidden");
+          btn.classList.remove("border-teal-500", "text-teal-600", "dark:text-teal-400", "font-semibold");
+          btn.classList.add("border-transparent", "text-slate-500", "dark:text-slate-400", "font-medium");
+        }
+      });
+      if (window.lucide) lucide.createIcons();
+    };
+
+    window.filterCronogramaByDisciplina = function(disc) {
+      document.getElementById("cron-disciplina").value = disc;
+      switchTab("cronograma");
+      renderCronograma();
+    };
+
+    window.goToRevisao = function(revId) {
+      switchTab("revisoes");
+      document.getElementById("rev-status").value = "PRONTA";
+      renderRevisoes();
+      setTimeout(() => {
+        const row = document.getElementById(`rev-row-${revId}`);
+        if (row) row.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 100);
+    };
+
+    window.clearCronogramaFilters = function() {
+      document.getElementById("cron-search").value = "";
+      document.getElementById("cron-disciplina").value = "TODAS";
+      document.getElementById("cron-status").value = "TODOS";
+      document.getElementById("cron-relevancia").value = "TODAS";
+      renderCronograma();
+    };
+
+    window.toggleTheme = function() {
+      const isDark = document.documentElement.classList.toggle("dark");
+      const icon = document.getElementById("theme-icon");
+      icon.setAttribute("data-lucide", isDark ? "sun" : "moon");
+      if (window.lucide) lucide.createIcons();
+    };
+
+    window.showToast = function(msg, type = "success") {
+      const container = document.getElementById("toast-container");
+      const el = document.createElement("div");
+      const palette = type === "error"
+        ? "bg-rose-600 text-white border-rose-500"
+        : "bg-slate-900 dark:bg-teal-600 text-white border-slate-700 dark:border-teal-500";
+      el.className = `pointer-events-auto flex items-center gap-2 px-4 py-3 rounded-xl text-xs font-semibold shadow-xl border ${palette} transition-all duration-300`;
+      el.innerHTML = `<i data-lucide="${type === "error" ? "alert-circle" : "check-circle-2"}" class="w-4 h-4 shrink-0"></i><span>${msg}</span>`;
+      container.appendChild(el);
+      if (window.lucide) lucide.createIcons();
+
+      setTimeout(() => {
+        el.style.opacity = "0";
+        el.style.transform = "translateY(8px)";
+        setTimeout(() => el.remove(), 300);
+      }, 3000);
+    };
+
+    // Inicialização automática na carga da página
+    window.addEventListener("DOMContentLoaded", async () => {
+      document.getElementById("room-code-input").value = currentRoom;
+      renderAll();
+      await fetchAndInitRoom(currentRoom);
+      startRealtimeListeners(currentRoom);
+    });
+  </script>
+</body>
+</html>
